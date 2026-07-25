@@ -1,0 +1,93 @@
+[
+  {
+    "documentId": "IlmLoopSampleExch001_offer",
+    "fields": {
+      "type": {
+        "stringValue": "offer"
+      },
+      "title": {
+        "stringValue": "Guitar fundamentals"
+      },
+      "description": {
+        "stringValue": "Learn chords, rhythm, and practice techniques with a patient peer mentor."
+      },
+      "category": {
+        "stringValue": "Music"
+      },
+      "duration": {
+        "stringValue": "45 minutes"
+      },
+      "location": {
+        "stringValue": "Online"
+      },
+      "mode": {
+        "stringValue": "Online"
+      },
+      "experienceLevel": {
+        "stringValue": "Beginner"
+      },
+      "userId": {
+        "stringValue": "sample-learner"
+      },
+      "userName": {
+        "stringValue": "Sample Learner"
+      },
+      "exchangeId": {
+        "stringValue": "IlmLoopSampleExch001"
+      },
+      "timestamp": {
+        "timestampValue": "2026-01-01T12:00:00Z"
+      }
+    }
+  },
+  {
+    "documentId": "IlmLoopSampleExch001_request",
+    "fields": {
+      "type": {
+        "stringValue": "request"
+      },
+      "title": {
+        "stringValue": "Conversational Urdu practice"
+      },
+      "description": {
+        "stringValue": "Looking for friendly speaking practice focused on everyday conversations."
+      },
+      "category": {
+        "stringValue": "Languages"
+      },
+      "duration": {
+        "stringValue": "45 minutes"
+      },
+      "location": {
+        "stringValue": "Online"
+      },
+      "mode": {
+        "stringValue": "Online"
+      },
+      "experienceLevel": {
+        "stringValue": "Beginner"
+      },
+      "userId": {
+        "stringValue": "sample-learner"
+      },
+      "userName": {
+        "stringValue": "Sample Learner"
+      },
+      "exchangeId": {
+        "stringValue": "IlmLoopSampleExch001"
+      },
+      "timestamp": {
+        "timestampValue": "2026-01-01T12:00:00Z"
+      },
+      "exchangeSkill": {
+        "stringValue": "Guitar fundamentals"
+      },
+      "exchangeDescription": {
+        "stringValue": "Learn chords, rhythm, and practice techniques with a patient peer mentor."
+      },
+      "exchangeCategory": {
+        "stringValue": "Music"
+      }
+    }
+  }
+]

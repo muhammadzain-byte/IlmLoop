@@ -1,0 +1,721 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function validUid(value) {
+      return value is string
+        && value.size() >= 1
+        && value.size() <= 128;
+    }
+
+    function validText(value, minimum, maximum) {
+      return value is string
+        && value.size() >= minimum
+        && value.size() <= maximum;
+    }
+
+    function chatPath(chatId) {
+      return /databases/$(database)/documents/chats/$(chatId);
+    }
+
+    function sessionPath(sessionId) {
+      return /databases/$(database)/documents/sessions/$(sessionId);
+    }
+
+    function skillPath(skillId) {
+      return /databases/$(database)/documents/skills/$(skillId);
+    }
+
+    function reviewPath(reviewedUserId, reviewId) {
+      return /databases/$(database)/documents/reviews/$(reviewedUserId)/items/$(reviewId);
+    }
+
+    function isChatParticipant(chatId) {
+      return signedIn()
+        && exists(chatPath(chatId))
+        && get(chatPath(chatId)).data.participants is list
+        && request.auth.uid in get(chatPath(chatId)).data.participants;
+    }
+
+    function validSkillKeys(data) {
+      let common = [
+        'type',
+        'title',
+        'description',
+        'category',
+        'duration',
+        'location',
+        'mode',
+        'experienceLevel',
+        'userId',
+        'userName',
+        'exchangeId',
+        'timestamp'
+      ];
+      let optional = ['updatedAt'];
+      let requestOnly = [
+        'exchangeSkill',
+        'exchangeDescription',
+        'exchangeCategory'
+      ];
+      return data.keys().hasAll(common)
+        && (
+          (
+            data.type == 'offer'
+            && data.keys().hasOnly(common.concat(optional))
+          )
+          || (
+            data.type == 'request'
+            && data.keys().hasAll(requestOnly)
+            && data.keys().hasOnly(
+              common.concat(requestOnly).concat(optional)
+            )
+          )
+        );
+    }
+
+    function validSkillDocument(data) {
+      return validSkillKeys(data)
+        && validText(data.title, 1, 120)
+        && validText(data.description, 1, 2000)
+        && validText(data.category, 1, 80)
+        && validText(data.duration, 1, 100)
+        && validText(data.location, 0, 200)
+        && validText(data.mode, 1, 50)
+        && validText(data.experienceLevel, 1, 50)
+        && validUid(data.userId)
+        && validText(data.userName, 1, 100)
+        && data.exchangeId is string
+        && data.exchangeId.matches('[A-Za-z0-9]{20}')
+        && data.timestamp is timestamp
+        && (
+          !data.keys().hasAny(['updatedAt'])
+          || data.updatedAt is timestamp
+        )
+        && (
+          data.type == 'offer'
+          || (
+            validText(data.exchangeSkill, 1, 120)
+            && validText(data.exchangeDescription, 1, 2000)
+            && validText(data.exchangeCategory, 1, 80)
+          )
+        );
+    }
+
+    function validSkillIdentity(skillId, data) {
+      return skillId == data.exchangeId + '_' + data.type;
+    }
+
+    function validSkillPairAfter(data) {
+      let companionId = data.exchangeId
+        + (data.type == 'offer' ? '_request' : '_offer');
+      let companionPath = skillPath(companionId);
+      let companion = getAfter(companionPath).data;
+      let offer = data.type == 'offer' ? data : companion;
+      let requested = data.type == 'request' ? data : companion;
+      return existsAfter(companionPath)
+        && validSkillDocument(companion)
+        && companion.userId == data.userId
+        && companion.userName == data.userName
+        && companion.exchangeId == data.exchangeId
+        && companion.type != data.type
+        && requested.exchangeSkill == offer.title
+        && requested.exchangeDescription == offer.description
+        && requested.exchangeCategory == offer.category;
+    }
+
+    function validSkillCreate(skillId, data) {
+      return validSkillDocument(data)
+        && validSkillIdentity(skillId, data)
+        && data.userId == request.auth.uid
+        && data.timestamp == request.time
+        && !data.keys().hasAny(['updatedAt'])
+        && validSkillPairAfter(data);
+    }
+
+    function validSkillUpdate(skillId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let editable = [
+        'title',
+        'description',
+        'category',
+        'duration',
+        'location',
+        'mode',
+        'experienceLevel',
+        'exchangeSkill',
+        'exchangeDescription',
+        'exchangeCategory',
+        'updatedAt'
+      ];
+      return resource.data.userId == request.auth.uid
+        && validSkillDocument(request.resource.data)
+        && validSkillIdentity(skillId, request.resource.data)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.userName == resource.data.userName
+        && request.resource.data.type == resource.data.type
+        && request.resource.data.exchangeId == resource.data.exchangeId
+        && request.resource.data.timestamp == resource.data.timestamp
+        && changed.hasOnly(editable)
+        && changed.hasAny(['updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && validSkillPairAfter(request.resource.data);
+    }
+
+    function validSkillDelete(data) {
+      let companionId = data.exchangeId
+        + (data.type == 'offer' ? '_request' : '_offer');
+      return data.userId == request.auth.uid
+        && validSkillIdentity(resource.id, data)
+        && !existsAfter(skillPath(companionId));
+    }
+
+    function validParticipantNames(data) {
+      let first = data.participants[0];
+      let second = data.participants[1];
+      return data.participantNames is map
+        && data.participantNames.keys().hasAll([first, second])
+        && data.participantNames.keys().hasOnly([first, second])
+        && validText(data.participantNames[first], 1, 100)
+        && validText(data.participantNames[second], 1, 100);
+    }
+
+    function validUnreadCounts(data) {
+      let first = data.participants[0];
+      let second = data.participants[1];
+      return data.unreadCount is map
+        && data.unreadCount.keys().hasAll([first, second])
+        && data.unreadCount.keys().hasOnly([first, second])
+        && data.unreadCount[first] is int
+        && data.unreadCount[first] >= 0
+        && data.unreadCount[second] is int
+        && data.unreadCount[second] >= 0;
+    }
+
+    function validChatDocument(chatId, data) {
+      let keys = [
+        'participants',
+        'participantNames',
+        'lastMessage',
+        'lastMessageTime',
+        'createdAt',
+        'isActive',
+        'unreadCount'
+      ];
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && data.participants is list
+        && data.participants.size() == 2
+        && validUid(data.participants[0])
+        && validUid(data.participants[1])
+        && data.participants[0] < data.participants[1]
+        && chatId == data.participants[0] + '_' + data.participants[1]
+        && validParticipantNames(data)
+        && validUnreadCounts(data)
+        && validText(data.lastMessage, 0, 4000)
+        && data.lastMessageTime is timestamp
+        && data.createdAt is timestamp
+        && data.isActive is bool;
+    }
+
+    function validChatCreate(chatId, data) {
+      return validChatDocument(chatId, data)
+        && request.auth.uid in data.participants
+        && data.lastMessageTime == request.time
+        && data.createdAt == request.time;
+    }
+
+    function validChatUpdate(chatId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return request.auth.uid in resource.data.participants
+        && validChatDocument(chatId, request.resource.data)
+        && request.resource.data.participants == resource.data.participants
+        && request.resource.data.participantNames == resource.data.participantNames
+        && request.resource.data.createdAt == resource.data.createdAt
+        && changed.hasOnly([
+          'lastMessage',
+          'lastMessageTime',
+          'isActive',
+          'unreadCount'
+        ])
+        && (
+          !changed.hasAny(['lastMessage'])
+          || changed.hasAny(['lastMessageTime'])
+        )
+        && (
+          !changed.hasAny(['lastMessageTime'])
+          || request.resource.data.lastMessageTime == request.time
+        );
+    }
+
+    function validMessageCreate(chatId, data) {
+      let keys = ['senderId', 'receiverId', 'message', 'timestamp'];
+      let participants = get(chatPath(chatId)).data.participants;
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && data.senderId == request.auth.uid
+        && validUid(data.receiverId)
+        && data.receiverId != request.auth.uid
+        && data.receiverId in participants
+        && validText(data.message, 1, 4000)
+        && data.timestamp is timestamp
+        && data.timestamp == request.time;
+    }
+
+    function validSessionKeys(data) {
+      let required = [
+        'skillId',
+        'skillTitle',
+        'providerId',
+        'providerName',
+        'requesterId',
+        'requesterName',
+        'dateTime',
+        'notes',
+        'status',
+        'createdAt'
+      ];
+      return data.keys().hasAll(required)
+        && data.keys().hasOnly(required.concat(['updatedAt']));
+    }
+
+    function validSessionDocument(data) {
+      return validSessionKeys(data)
+        && validText(data.skillId, 1, 160)
+        && validText(data.skillTitle, 1, 120)
+        && validUid(data.providerId)
+        && validText(data.providerName, 1, 100)
+        && validUid(data.requesterId)
+        && validText(data.requesterName, 1, 100)
+        && data.providerId != data.requesterId
+        && data.dateTime is timestamp
+        && validText(data.notes, 0, 2000)
+        && data.status in ['pending', 'confirmed', 'cancelled']
+        && data.createdAt is timestamp
+        && (
+          !data.keys().hasAny(['updatedAt'])
+          || data.updatedAt is timestamp
+        );
+    }
+
+    function validSessionCreate(data) {
+      let skill = get(skillPath(data.skillId)).data;
+      return validSessionDocument(data)
+        && data.requesterId == request.auth.uid
+        && data.status == 'pending'
+        && data.dateTime > request.time
+        && data.createdAt == request.time
+        && !data.keys().hasAny(['updatedAt'])
+        && exists(skillPath(data.skillId))
+        && skill.type == 'offer'
+        && skill.userId == data.providerId
+        && skill.title == data.skillTitle;
+    }
+
+    function validSessionUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let providerTransition = resource.data.providerId == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['confirmed', 'cancelled'];
+      let cancellation = (
+          resource.data.providerId == request.auth.uid
+          || resource.data.requesterId == request.auth.uid
+        )
+        && resource.data.status == 'confirmed'
+        && request.resource.data.status == 'cancelled';
+      let requesterRejectsPending = resource.data.requesterId == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'cancelled';
+      return validSessionDocument(request.resource.data)
+        && request.resource.data.providerId == resource.data.providerId
+        && request.resource.data.requesterId == resource.data.requesterId
+        && changed.hasOnly(['status', 'updatedAt'])
+        && changed.hasAny(['status', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && (providerTransition || cancellation || requesterRejectsPending);
+    }
+
+    function validNotificationCommon(data) {
+      return validText(data.title, 1, 200)
+        && validText(data.body, 1, 1000)
+        && data.type is string
+        && data.type in ['chat', 'session', 'rating', 'skill_posted']
+        && data.timestamp is timestamp
+        && data.senderId == request.auth.uid
+        && data.read is bool
+        && data.read == false
+        && validText(data.relatedId, 1, 220);
+    }
+
+    function validChatNotification(userId, data) {
+      let keys = [
+        'title',
+        'body',
+        'type',
+        'timestamp',
+        'senderId',
+        'read',
+        'relatedId'
+      ];
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && exists(chatPath(data.relatedId))
+        && request.auth.uid in get(chatPath(data.relatedId)).data.participants
+        && userId in get(chatPath(data.relatedId)).data.participants
+        && userId != request.auth.uid;
+    }
+
+    function validSessionNotification(userId, data) {
+      let keys = [
+        'title',
+        'body',
+        'type',
+        'timestamp',
+        'senderId',
+        'read',
+        'relatedId'
+      ];
+      let session = get(sessionPath(data.relatedId)).data;
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && exists(sessionPath(data.relatedId))
+        && request.auth.uid in [session.providerId, session.requesterId]
+        && userId in [session.providerId, session.requesterId]
+        && userId != request.auth.uid;
+    }
+
+    function validRatingNotification(userId, data) {
+      let keys = [
+        'title',
+        'body',
+        'type',
+        'timestamp',
+        'senderId',
+        'read',
+        'relatedId',
+        'rating'
+      ];
+      let review = get(reviewPath(userId, data.relatedId)).data;
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && exists(reviewPath(userId, data.relatedId))
+        && review.reviewerId == request.auth.uid
+        && data.rating is number
+        && data.rating == review.rating;
+    }
+
+    function validSkillPostedNotification(userId, data) {
+      let keys = [
+        'title',
+        'body',
+        'type',
+        'timestamp',
+        'senderId',
+        'read',
+        'relatedId',
+        'skillTitle',
+        'skillType',
+        'category'
+      ];
+      let skill = get(skillPath(data.relatedId)).data;
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && userId == request.auth.uid
+        && exists(skillPath(data.relatedId))
+        && skill.userId == request.auth.uid
+        && data.skillTitle == skill.title
+        && data.skillType == skill.type
+        && data.category == skill.category;
+    }
+
+    function validNotificationCreate(userId, data) {
+      return validNotificationCommon(data)
+        && data.timestamp == request.time
+        && (
+          (data.type == 'chat' && validChatNotification(userId, data))
+          || (
+            data.type == 'session'
+            && validSessionNotification(userId, data)
+          )
+          || (
+            data.type == 'rating'
+            && validRatingNotification(userId, data)
+          )
+          || (
+            data.type == 'skill_posted'
+            && validSkillPostedNotification(userId, data)
+          )
+        );
+    }
+
+    function validReviewCreate(reviewedUserId, reviewId, data) {
+      let keys = [
+        'reviewerId',
+        'reviewerName',
+        'rating',
+        'review',
+        'skillTitle',
+        'sessionId',
+        'timestamp'
+      ];
+      let session = get(sessionPath(data.sessionId)).data;
+      let validParties = (
+          session.requesterId == request.auth.uid
+          && session.providerId == reviewedUserId
+        ) || (
+          session.providerId == request.auth.uid
+          && session.requesterId == reviewedUserId
+        );
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && data.reviewerId == request.auth.uid
+        && reviewedUserId != request.auth.uid
+        && validText(data.reviewerName, 0, 100)
+        && data.rating is number
+        && data.rating >= 1
+        && data.rating <= 5
+        && validText(data.review, 0, 2000)
+        && validText(data.skillTitle, 1, 120)
+        && validText(data.sessionId, 1, 160)
+        && data.timestamp is timestamp
+        && data.timestamp == request.time
+        && reviewId == data.sessionId + '_' + request.auth.uid
+        && exists(sessionPath(data.sessionId))
+        && session.status == 'confirmed'
+        && session.skillTitle == data.skillTitle
+        && validParties;
+    }
+
+    function validPublicUserDocument(data) {
+      let allowed = [
+        'name',
+        'bio',
+        'skillsOffered',
+        'skillsRequested',
+        'photoURL',
+        'createdAt',
+        'updatedAt',
+        'isOnline',
+        'lastSeen'
+      ];
+      return data.keys().hasOnly(allowed)
+        && (
+          !data.keys().hasAny(['name'])
+          || validText(data.name, 0, 100)
+        )
+        && (
+          !data.keys().hasAny(['bio'])
+          || validText(data.bio, 0, 1000)
+        )
+        && (
+          !data.keys().hasAny(['skillsOffered'])
+          || (
+            data.skillsOffered is list
+            && data.skillsOffered.size() <= 50
+          )
+        )
+        && (
+          !data.keys().hasAny(['skillsRequested'])
+          || (
+            data.skillsRequested is list
+            && data.skillsRequested.size() <= 50
+          )
+        )
+        && (
+          !data.keys().hasAny(['photoURL'])
+          || validText(data.photoURL, 1, 2048)
+        )
+        && (
+          !data.keys().hasAny(['createdAt'])
+          || data.createdAt is timestamp
+        )
+        && (
+          !data.keys().hasAny(['updatedAt'])
+          || data.updatedAt is timestamp
+        )
+        && (
+          !data.keys().hasAny(['isOnline'])
+          || data.isOnline is bool
+        )
+        && (
+          !data.keys().hasAny(['lastSeen'])
+          || data.lastSeen is timestamp
+        );
+    }
+
+    function validPublicUserCreate(data) {
+      return validPublicUserDocument(data)
+        && (
+          !data.keys().hasAny(['createdAt'])
+          || data.createdAt == request.time
+        )
+        && (
+          !data.keys().hasAny(['updatedAt'])
+          || data.updatedAt == request.time
+        )
+        && (
+          !data.keys().hasAny(['lastSeen'])
+          || data.lastSeen == request.time
+        );
+    }
+
+    function validPublicUserUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return validPublicUserDocument(request.resource.data)
+        && (
+          !changed.hasAny(['createdAt'])
+          || (
+            !resource.data.keys().hasAny(['createdAt'])
+            && request.resource.data.createdAt == request.time
+          )
+        )
+        && (
+          !changed.hasAny(['updatedAt'])
+          || request.resource.data.updatedAt == request.time
+        )
+        && (
+          !changed.hasAny(['lastSeen'])
+          || request.resource.data.lastSeen == request.time
+        );
+    }
+
+    function validPrivateAccount(data) {
+      let keys = ['email', 'updatedAt'];
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && validText(data.email, 3, 320)
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function validMessagingToken(data) {
+      let keys = ['fcmToken', 'lastTokenUpdate'];
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && validText(data.fcmToken, 1, 4096)
+        && data.lastTokenUpdate is timestamp
+        && data.lastTokenUpdate == request.time;
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn();
+      allow create: if isOwner(userId)
+        && validPublicUserCreate(request.resource.data);
+      allow update: if isOwner(userId) && validPublicUserUpdate();
+      allow delete: if isOwner(userId);
+
+      match /ratings/{ratingId} {
+        allow read: if signedIn();
+        allow write: if false;
+      }
+
+      match /private/messaging {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && validMessagingToken(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      match /private/account {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && validPrivateAccount(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      match /private/{privateDocument} {
+        allow read, write: if false;
+      }
+    }
+
+    match /skills/{skillId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && validSkillCreate(skillId, request.resource.data);
+      allow update: if signedIn() && validSkillUpdate(skillId);
+      allow delete: if signedIn() && validSkillDelete(resource.data);
+    }
+
+    match /chats/{chatId} {
+      // Missing-document reads are safe and let a transaction initialize the
+      // deterministic chat exactly once. Existing chats remain private.
+      allow get: if signedIn()
+        && (
+          resource == null
+          || (
+            resource.data.participants is list
+            && request.auth.uid in resource.data.participants
+          )
+        );
+      allow list: if signedIn()
+        && resource.data.participants is list
+        && request.auth.uid in resource.data.participants;
+      allow create: if signedIn()
+        && validChatCreate(chatId, request.resource.data);
+      allow update: if signedIn() && validChatUpdate(chatId);
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if isChatParticipant(chatId);
+        allow create: if isChatParticipant(chatId)
+          && validMessageCreate(chatId, request.resource.data);
+        allow update, delete: if false;
+      }
+    }
+
+    match /sessions/{sessionId} {
+      allow read: if signedIn()
+        && (
+          resource.data.providerId == request.auth.uid
+          || resource.data.requesterId == request.auth.uid
+        );
+      allow create: if signedIn()
+        && validSessionCreate(request.resource.data);
+      allow update: if signedIn() && validSessionUpdate();
+      allow delete: if false;
+    }
+
+    match /notifications/{userId} {
+      allow read, write: if false;
+
+      match /items/{notificationId} {
+        allow read: if isOwner(userId);
+        allow create: if signedIn()
+          && validNotificationCreate(userId, request.resource.data);
+        allow update: if isOwner(userId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['read'])
+          && resource.data.read == false
+          && request.resource.data.read == true;
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /reviews/{reviewedUserId} {
+      allow read, write: if false;
+
+      match /items/{reviewId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && validReviewCreate(
+            reviewedUserId,
+            reviewId,
+            request.resource.data
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+# Copy this file to android/key.properties and replace every placeholder.
+# storeFile is resolved relative to the android directory.
+storeFile=app/ilmloop-upload-keystore.jks
+storePassword=REPLACE_WITH_KEYSTORE_PASSWORD
+keyAlias=upload
+keyPassword=REPLACE_WITH_KEY_PASSWORD
